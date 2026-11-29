@@ -85,13 +85,13 @@ static __global__ void k_get_rows_float(
     ggml_cuda_pdl_sync();
 
     // The x and y dimensions of the grid are swapped because the maximum allowed grid size for x is higher.
-    // A block copies blockDim.y rows: short rows do not leave most of the threads idle.
+    // A block copies blockDim.y * blockDim.z rows so short rows do not leave threads idle.
     const int64_t i10 = (int64_t) blockIdx.x*blockDim.y + threadIdx.y;
     if (i10 >= ne10) {
         return;
     }
 
-    for (int64_t z = blockIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += gridDim.z) {
+    for (int64_t z = (int64_t) blockIdx.z*blockDim.z + threadIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += (int64_t) gridDim.z*blockDim.z) {
         const uint2 dm = fast_div_modulo((uint32_t)z, ne12_fdv);
         const int i11 = dm.x;
         const int i12 = dm.y;
@@ -101,6 +101,8 @@ static __global__ void k_get_rows_float(
         dst_t * GGML_CUDA_RESTRICT dst_row = dst + i10*s1 + i11*s2 + i12*s3;
         const src0_t * GGML_CUDA_RESTRICT src0_row = (const src0_t *)((const char *) src0 + i01*nb01 + i11*nb02 + i12*nb03);
 
+        // prevent nvcc from unrolling and emitting a 64-bit division for the trip count
+        #pragma unroll 1
         for (int64_t i00 = blockIdx.y*blockDim.x + threadIdx.x; i00 < ne00; i00 += gridDim.y*blockDim.x) {
             dst_row[i00] = ggml_cuda_cast<dst_t>(src0_row[i00]);
         }
@@ -111,15 +113,20 @@ template<typename dst_t>
 static __global__ void k_get_rows_float_vec(
         const dst_t * src0_ptr, const int32_t * src1_ptr, dst_t * dst_ptr,
         const int64_t ne00v,
-        const int64_t ne11, const uint3 ne12_fdv,
+        const int64_t ne10, const int64_t ne11, const uint3 ne12_fdv,
         const size_t s1, const size_t s2, const size_t s3,
         const size_t nb01, const size_t nb02, const size_t nb03,
         const size_t s10, const size_t s11, const size_t s12) {
 
     ggml_cuda_pdl_lc();
     ggml_cuda_pdl_sync();
-    for (int64_t z = blockIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += gridDim.z) {
-        const int i10 = blockIdx.x;
+
+    const int64_t i10 = (int64_t) blockIdx.x*blockDim.y + threadIdx.y;
+    if (i10 >= ne10) {
+        return;
+    }
+
+    for (int64_t z = (int64_t) blockIdx.z*blockDim.z + threadIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += (int64_t) gridDim.z*blockDim.z) {
         const uint2 dm = fast_div_modulo((uint32_t)z, ne12_fdv);
         const int i11 = dm.x;
         const int i12 = dm.y;
@@ -129,6 +136,8 @@ static __global__ void k_get_rows_float_vec(
         int4       * GGML_CUDA_RESTRICT dst_row  = (int4 *)      (dst_ptr + i10*s1 + i11*s2 + i12*s3);
         const int4 * GGML_CUDA_RESTRICT src0_row = (const int4 *)((const char *) src0_ptr + i01*nb01 + i11*nb02 + i12*nb03);
 
+        // prevent nvcc from unrolling and emitting a 64-bit division for the trip count
+        #pragma unroll 1
         for (int64_t i = blockIdx.y*blockDim.x + threadIdx.x; i < ne00v; i += gridDim.y*blockDim.x) {
             dst_row[i] = src0_row[i];
         }
@@ -236,6 +245,22 @@ static void get_rows_cuda_kq(
         s10, s11, s12/*, s13*/);
 }
 
+static void get_rows_cuda_launch_dims(
+        const int64_t ne00, const int64_t ne10, const int64_t nz,
+        dim3 & block_dims, dim3 & block_nums) {
+    const int row_threads = (int) std::max<int64_t>(1, std::min<int64_t>(ne00, CUDA_GET_ROWS_BLOCK_SIZE));
+    const int rows_y      = (int) std::max<int64_t>(1, std::min<int64_t>(ne10, CUDA_GET_ROWS_BLOCK_SIZE / row_threads));
+    // max blockDim.z is 64 on CUDA/HIP
+    const int rows_z      = (int) std::max<int64_t>(1, std::min<int64_t>(nz, std::min<int64_t>(64, CUDA_GET_ROWS_BLOCK_SIZE / (row_threads * rows_y))));
+
+    block_dims = dim3(row_threads, rows_y, rows_z);
+
+    const int64_t block_num_x = (ne10 + rows_y      - 1) / rows_y;
+    const int64_t block_num_y = (ne00 + row_threads - 1) / row_threads;
+    const int64_t block_num_z = (nz   + rows_z      - 1) / rows_z;
+    block_nums = dim3(block_num_x, std::min<int64_t>(block_num_y, UINT16_MAX), std::min<int64_t>(block_num_z, UINT16_MAX));
+}
+
 template<typename src0_t, typename dst_t>
 static void get_rows_cuda_float(
         const src0_t * src0_d, const int32_t * src1_d, dst_t * dst_d,
@@ -257,12 +282,13 @@ static void get_rows_cuda_float(
     GGML_ASSERT(ne12 > 0);
     GGML_ASSERT(ne11 <= std::numeric_limits<uint32_t>::max() / ne12);
     const uint3 ne12_fdv = init_fastdiv_values(ne12);
+    const int64_t nz = ne11 * ne12;
 
     if constexpr (std::is_same<src0_t, dst_t>::value) {
         constexpr int VEC = 16 / sizeof(dst_t);
         const int64_t ne00v = ne00 / VEC;
         const int64_t vec_block_num_y = (ne00v + CUDA_GET_ROWS_BLOCK_SIZE - 1) / CUDA_GET_ROWS_BLOCK_SIZE;
-        const bool enough_blocks = vec_block_num_y * ne10 * ne11 * ne12 >= 128;
+        const bool enough_blocks = vec_block_num_y * ne10 * nz >= 128;
         const bool can_vec = VEC > 1 && enough_blocks &&
             (ne00 % VEC == 0) &&
             (nb01 % 16 == 0) && (nb02 % 16 == 0) && (nb03 % 16 == 0) &&
@@ -270,13 +296,12 @@ static void get_rows_cuda_float(
             (((uintptr_t) src0_d) % 16 == 0) && (((uintptr_t) dst_d) % 16 == 0);
 
         if (can_vec) {
-            const dim3 block_dims(CUDA_GET_ROWS_BLOCK_SIZE, 1, 1);
-            const int block_num_y = vec_block_num_y;
-            const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
+            dim3 block_dims, block_nums;
+            get_rows_cuda_launch_dims(ne00v, ne10, nz, block_dims, block_nums);
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, block_dims, 0, stream};
             ggml_cuda_kernel_launch(k_get_rows_float_vec<dst_t>, launch_params,
                 (const dst_t *) src0_d, src1_d, dst_d,
-                ne00v, ne11, ne12_fdv,
+                ne00v, ne10, ne11, ne12_fdv,
                 s1, s2, s3,
                 nb01, nb02, nb03,
                 s10, s11, s12);
@@ -284,18 +309,10 @@ static void get_rows_cuda_float(
         }
     }
 
-    // threads per row: ne00 rounded up to a power of 2, at most the block size; the rest of the block takes more rows
-    int row_threads = 1;
-    while (row_threads < ne00 && row_threads < CUDA_GET_ROWS_BLOCK_SIZE) {
-        row_threads *= 2;
-    }
-    const int  rows_per_block = CUDA_GET_ROWS_BLOCK_SIZE / row_threads;
-    const dim3 row_block_dims(row_threads, rows_per_block, 1);
+    dim3 block_dims, block_nums;
+    get_rows_cuda_launch_dims(ne00, ne10, nz, block_dims, block_nums);
 
-    const int block_num_y = (ne00 + row_threads - 1) / row_threads;
-    const dim3 block_nums((ne10 + rows_per_block - 1) / rows_per_block, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
-
-    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, row_block_dims, 0, stream};
+    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, block_dims, 0, stream};
     ggml_cuda_kernel_launch(k_get_rows_float<src0_t, dst_t>, launch_params,
         src0_d, src1_d, dst_d,
         ne00, /*ne01, ne02, ne03,*/
