@@ -1907,7 +1907,7 @@ static ggml_openvino_op_support is_op_supported_case(const ggml_tensor * op) {
         }
 
         // K/V row lists (ggml_flash_attn_ext_rows) and cell lists (kv_idxs) are not supported
-        if (op->src[5] != nullptr || op->src[8] != nullptr) {
+        if (op->src[5] != nullptr || ggml_flash_attn_ext_has_kv_idxs(op)) {
             return {false, "FLASH_ATTN_EXT with K/V row lists or cell lists is not supported"};
         }
 

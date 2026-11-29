@@ -2331,6 +2331,8 @@ extern "C" {
             struct ggml_tensor * a,
             struct ggml_tensor * kv_idxs);
 
+    GGML_API bool ggml_flash_attn_ext_has_kv_idxs(const struct ggml_tensor * a);
+
     // TODO: needs to be adapted to ggml_flash_attn_ext
     GGML_API struct ggml_tensor * ggml_flash_attn_back(
             struct ggml_context * ctx,

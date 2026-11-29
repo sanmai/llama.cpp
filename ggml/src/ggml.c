@@ -5682,6 +5682,10 @@ void ggml_flash_attn_ext_set_kv_idxs(
     a->src[8] = kv_idxs;
 }
 
+bool ggml_flash_attn_ext_has_kv_idxs(const struct ggml_tensor * a) {
+    return a->op == GGML_OP_FLASH_ATTN_EXT && a->src[8] != NULL;
+}
+
 // ggml_flash_attn_back
 
 struct ggml_tensor * ggml_flash_attn_back(

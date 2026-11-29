@@ -180,7 +180,7 @@ bool ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(const int cc, const ggml_
     const ggml_tensor * mask = dst->src[3];
 
     // the cell lists are read by the sparse kernel only, see ggml_cuda_flash_attn_ext_kv_idxs_supported
-    if (dst->src[8]) {
+    if (ggml_flash_attn_ext_has_kv_idxs(dst)) {
         return true;
     }
 
@@ -355,7 +355,7 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_head_size(ggml_backend_cuda_
     const ggml_tensor * mask = dst->src[3];
 
     // cell lists (kv_idxs), see ggml_cuda_flash_attn_ext_kv_idxs_supported
-    if (dst->src[8]) {
+    if (ggml_flash_attn_ext_has_kv_idxs(dst)) {
         if (Q->ne[0] == 256) {
             ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 1, 8, type_K, type_V>(ctx, dst);
         } else {
@@ -720,7 +720,7 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         return BEST_FATTN_KERNEL_NONE;
     }
 
-    if (dst->src[8]) {
+    if (ggml_flash_attn_ext_has_kv_idxs(dst)) {
         return ggml_cuda_flash_attn_ext_kv_idxs_supported(device, dst) ? BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
     }
 
