@@ -6657,6 +6657,7 @@ struct ggml_tensor * ggml_lightning_indexer_top_k(
         struct ggml_tensor  * mask,
         int                   top_k) {
     GGML_ASSERT(top_k > 0);
+    GGML_ASSERT(k->ne[2] <= INT32_MAX); // a dead pick is set to n_kv in the I32 result
 
     return ggml_lightning_indexer_impl(ctx, q, k, weights, mask, top_k);
 }
