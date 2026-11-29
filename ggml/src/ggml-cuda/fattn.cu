@@ -340,10 +340,10 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_head_size(ggml_backend_cuda_
     // cell lists (kv_idxs), see ggml_cuda_flash_attn_ext_kv_idxs_supported
     if (dst->src[8]) {
         if (Q->ne[0] == 256) {
-            ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 1, 8>(ctx, dst);
+            ggml_cuda_flash_attn_ext_mma_f16_case<256, 256, 1, 8, type_K, type_V>(ctx, dst);
         } else {
             GGML_ASSERT(Q->ne[0] == 512);
-            ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 1, 8>(ctx, dst);
+            ggml_cuda_flash_attn_ext_mma_f16_case<512, 512, 1, 8, type_K, type_V>(ctx, dst);
         }
         return;
     }
@@ -647,6 +647,11 @@ static bool ggml_cuda_flash_attn_ext_kv_idxs_supported(const int device, const g
 
     const int cc = ggml_cuda_info().devices[device].cc;
     if (!GGML_CUDA_CC_IS_NVIDIA(cc) || !turing_mma_available(cc)) {
+        return false;
+    }
+
+    // the mask type and the cell lists are checked when the op is built
+    if (Q->type != GGML_TYPE_F32) {
         return false;
     }
 
