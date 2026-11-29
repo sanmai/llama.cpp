@@ -5633,6 +5633,21 @@ void ggml_flash_attn_ext_add_sinks(
     a->src[4] = sinks;
 }
 
+void ggml_flash_attn_ext_set_kv_idxs(
+        struct ggml_tensor * a,
+        struct ggml_tensor * kv_idxs) {
+    GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
+    GGML_ASSERT(a->src[5] == NULL);
+    GGML_ASSERT(kv_idxs->type == GGML_TYPE_I32 && ggml_is_contiguous(kv_idxs));
+    GGML_ASSERT(kv_idxs->ne[1] == a->src[0]->ne[1] && kv_idxs->ne[2] == 1 && kv_idxs->ne[3] == a->src[0]->ne[3]);
+
+    a->src[8] = kv_idxs;
+}
+
+bool ggml_flash_attn_ext_has_kv_idxs(const struct ggml_tensor * a) {
+    return a->op == GGML_OP_FLASH_ATTN_EXT && a->src[8] != NULL;
+}
+
 bool ggml_flash_attn_ext_has_indexed_bias(const struct ggml_tensor * a) {
     return a->op == GGML_OP_FLASH_ATTN_EXT && ggml_get_op_params_i32(a, 5) != 0;
 }
@@ -5669,21 +5684,6 @@ void ggml_flash_attn_ext_add_indexed_bias(
     a->src[7] = indices;
     ggml_set_op_params_i32(a, 5, table != NULL);
     GGML_ASSERT(ggml_validate_flash_attn_ext_indexed_bias(a));
-}
-
-void ggml_flash_attn_ext_set_kv_idxs(
-        struct ggml_tensor * a,
-        struct ggml_tensor * kv_idxs) {
-    GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
-    GGML_ASSERT(a->src[5] == NULL);
-    GGML_ASSERT(kv_idxs->type == GGML_TYPE_I32 && ggml_is_contiguous(kv_idxs));
-    GGML_ASSERT(kv_idxs->ne[1] == a->src[0]->ne[1] && kv_idxs->ne[2] == 1 && kv_idxs->ne[3] == a->src[0]->ne[3]);
-
-    a->src[8] = kv_idxs;
-}
-
-bool ggml_flash_attn_ext_has_kv_idxs(const struct ggml_tensor * a) {
-    return a->op == GGML_OP_FLASH_ATTN_EXT && a->src[8] != NULL;
 }
 
 // ggml_flash_attn_back
@@ -7446,6 +7446,23 @@ static void ggml_compute_backward(
                 default: {
                     GGML_ABORT("unsupported glu op for backward pass: %s", ggml_glu_op_name(ggml_get_glu_op(tensor)));
                 } //break;
+            }
+        } break;
+        case GGML_OP_CONCAT: {
+            const int32_t dim = ggml_get_op_params_i32(tensor, 0);
+            if (src0_needs_grads) {
+                size_t offset = 0;
+                struct ggml_tensor * grad_a = ggml_view_4d(ctx, grad,
+                    src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3],
+                    grad->nb[1], grad->nb[2], grad->nb[3], offset);
+                ggml_add_or_set(ctx, cgraph, isrc0, ggml_cont(ctx, grad_a));
+            }
+            if (src1_needs_grads) {
+                size_t offset = src0->ne[dim] * grad->nb[dim];
+                struct ggml_tensor * grad_b = ggml_view_4d(ctx, grad,
+                    src1->ne[0], src1->ne[1], src1->ne[2], src1->ne[3],
+                    grad->nb[1], grad->nb[2], grad->nb[3], offset);
+                ggml_add_or_set(ctx, cgraph, isrc1, ggml_cont(ctx, grad_b));
             }
         } break;
         case GGML_OP_NONE: {

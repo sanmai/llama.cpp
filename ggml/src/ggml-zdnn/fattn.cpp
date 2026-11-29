@@ -20,7 +20,7 @@ bool ggml_zdnn_supports_flash_attn_ext(const ggml_backend_zdnn_device_context * 
     memcpy(&max_bias,      (const float *) op->op_params + 1, sizeof(float));
     memcpy(&logit_softcap, (const float *) op->op_params + 2, sizeof(float));
 
-    // sinks, alibi, softcap, sparse k/v sets and k/v row lists and cell lists are not implemented
+    // sinks, alibi, softcap, sparse k/v sets, k/v row lists, indexed bias and cell lists are not implemented
     if (op->src[4] != nullptr || op->src[5] != nullptr || ggml_flash_attn_ext_has_indexed_bias(op) || ggml_flash_attn_ext_has_kv_idxs(op) || max_bias != 0.0f || logit_softcap != 0.0f || ggml_get_op_params_i32(op, 4) != 0) {
         return false;
     }

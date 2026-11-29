@@ -8983,7 +8983,7 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
     const ggml_tensor * kv_rows = dst->src[5];
     const ggml_tensor * bias_table   = dst->src[6];
     const ggml_tensor * bias_indices = dst->src[7];
-    const ggml_tensor * kv_idxs = dst->src[8];
+    const ggml_tensor * kv_idxs      = dst->src[8];
 
     GGML_TENSOR_LOCALS(int64_t, neq, q,   ne)
     GGML_TENSOR_LOCALS(size_t,  nbq, q,   nb)
@@ -9100,7 +9100,7 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
         // ref: https://arxiv.org/pdf/2112.05682.pdf
 
         for (int64_t ic = ic_start; ic < ic_end; ++ic) {
-            // with kv_idxs the loop runs over the slots of the query, the mask and the bias stay in cell space
+            // with kv_idxs the loop runs over the slots of the query, the mask and the bias indices stay in cell space
             const int64_t im = idxs ? idxs[ic] : ic;
             if (im < 0 || (idxs && im >= nek1)) {
                 continue;
