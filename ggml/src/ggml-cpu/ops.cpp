@@ -12794,6 +12794,10 @@ void ggml_compute_forward_lightning_indexer_top_k(
                     k_f32 = k_row_f32;
                 }
                 score[ik] = ggml_lightning_indexer_score(q, k_f32, w_row, t, s) + GGML_CPU_FP16_TO_FP32(m_row[ik]);
+                // a NaN breaks the ordering of partial_sort, and a NaN pick is dead
+                if (std::isnan(score[ik])) {
+                    score[ik] = -INFINITY;
+                }
                 picks[ik] = ik;
             }
 

@@ -703,7 +703,7 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
     }
 }
 
-// a pick with a -inf score is dead, set it to n_kv
+// a pick with a -inf or NaN score is dead, set it to n_kv
 static __global__ void lightning_indexer_top_k_dead_kernel(
         const float * __restrict__ score, int * __restrict__ picks, const int n_kv, const int top_k, const int64_t n_picks) {
     const int64_t i = (int64_t) blockIdx.x*blockDim.x + threadIdx.x;
@@ -712,7 +712,7 @@ static __global__ void lightning_indexer_top_k_dead_kernel(
     }
 
     const int64_t row = i / top_k;
-    if (score[row*n_kv + picks[i]] == -INFINITY) {
+    if (!(score[row*n_kv + picks[i]] > -INFINITY)) {
         picks[i] = n_kv;
     }
 }

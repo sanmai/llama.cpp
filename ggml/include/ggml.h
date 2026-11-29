@@ -2528,7 +2528,7 @@ extern "C" {
     // res: [top_k, n_batch, 1, ne3] i32
     //
     // the picks of ggml_top_k(ggml_lightning_indexer(q, k, weights, mask), top_k), in no particular order
-    // a pick with a -inf score is set to n_kv
+    // a pick with a -inf or NaN score is set to n_kv; with NaN scores in a row, the backends may pick other cells
     //
     GGML_API struct ggml_tensor * ggml_lightning_indexer_top_k(
             struct ggml_context * ctx,
