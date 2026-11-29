@@ -667,6 +667,11 @@ static bool ggml_cuda_flash_attn_ext_kv_idxs_supported(const int device, const g
         return false;
     }
 
+    // launch_fattn asserts an F32 Q, and the cell lists have no other kernel to fall back to
+    if (Q->type != GGML_TYPE_F32) {
+        return false;
+    }
+
     float max_bias      = 0.0f;
     float logit_softcap = 0.0f;
     memcpy(&max_bias,      (const float *) dst->op_params + 1, sizeof(float));
