@@ -30,6 +30,15 @@ static void ggml_backend_remoting_device_get_memory(ggml_backend_dev_t dev, size
 }
 
 static bool ggml_backend_remoting_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+    if (ggml_flash_attn_ext_has_indexed_bias(op)) {
+        return false;
+    }
+
+    // K/V cell lists (ggml_flash_attn_ext_set_kv_idxs)
+    if (op->op == GGML_OP_FLASH_ATTN_EXT && op->src[8] != nullptr) {
+        return false;
+    }
+
     if ((op->op == GGML_OP_ROPE || op->op == GGML_OP_ROPE_BACK) &&
         !ggml_rope_get_truncate(op)) {
         return false;
