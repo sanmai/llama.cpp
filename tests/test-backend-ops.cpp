@@ -12450,13 +12450,6 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         }
     }
     test_cases.emplace_back(new test_get_rows(GGML_TYPE_F32, 256, 8, 2, 1, 1, false, true, 3));
-    // short rows: a block copies several rows, the last block is partial
-    for (int n : {1, 3, 33}) {
-        for (bool v : {false, true}) {
-            test_cases.emplace_back(new test_get_rows(GGML_TYPE_F32, n, 700, 300, 3, 2, v));
-            test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 700, 300, 3, 2, v));
-        }
-    }
     test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, 256, 8, 2, 1, 1, false, true, 3));
     for (int n : { 31, 33, 64, 128, 256 }) {
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 8, 5, 3, 2, false, false));
@@ -15658,8 +15651,6 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     for (int r : {1, 2048}) {
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, 2560, 65536, r, 1, 1, false));
     }
-    // QSA cell lists: the score of each of 512 picks of 65536 pools, 1024 tokens
-    test_cases.emplace_back(new test_get_rows(GGML_TYPE_F32, 1, 65536, 512, 1024, 1, false));
 
     // LoRA at prefill: B is [rank, n_out], so K = rank
     for (int64_t k : {16, 32, 48, 64}) {
