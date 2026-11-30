@@ -1047,8 +1047,8 @@ class tensor_traits_common : public tensor_traits_base {
                         return true;
                 }
             case GGML_OP_FLASH_ATTN_EXT:
-                // K/V row lists, the indexed bias and cell lists are handled by the generic CPU path
-                if (op->src[5] != nullptr || ggml_flash_attn_ext_has_indexed_bias(op) || ggml_flash_attn_ext_has_kv_idxs(op)) {
+                // K/V row lists, bias and cell lists are handled by the generic CPU path
+                if (op->src[5] != nullptr || ggml_flash_attn_ext_has_bias(op) || ggml_flash_attn_ext_has_kv_idxs(op)) {
                     return false;
                 }
                 forward_flash_attn_ext_f16(params, op);

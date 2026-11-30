@@ -1107,7 +1107,7 @@ llama_model_glm5_next::graph::build_dsa_layer(
     ggml_tensor * sel_mask = cparams.fused_kv_idxs ? nullptr : sel;
     ggml_tensor * sel_idxs = cparams.fused_kv_idxs ? sel : nullptr;
 
-    ggml_tensor * out = build_attn_mha(q_absorbed, k, v, nullptr, sel_mask, nullptr, sel_idxs, nullptr, layer.wv_b, inp_kpool->n_sel, kq_scale, il);
+    ggml_tensor * out = build_attn_mha(q_absorbed, k, v, sel_mask, nullptr, sel_idxs, nullptr, nullptr, nullptr, layer.wv_b, inp_kpool->n_sel, kq_scale, il);
     cb(out, "kqv_out", il);
 
     out = build_lora_mm(layer.wo, out);
