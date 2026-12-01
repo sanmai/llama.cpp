@@ -267,7 +267,7 @@ public:
     ggml_tensor * pool_cells    = nullptr; // I32     [n_pool]         cell caching each pool's pooled key
     ggml_tensor * pool_idxs     = nullptr; // I32     [kpool, n_pool]  member cells per pool, n_kv sentinel for the padded pools
     ggml_tensor * pool_idxs_dead = nullptr; // I32    [kpool, n_pool + 1]  pool_idxs is a view of it, pool n_pool holds the n_kv sentinel
-    ggml_tensor * pool_mask     = nullptr; // F32/F16 [n_pool, n_tokens]
+    ggml_tensor * pool_mask     = nullptr; // F32/F16 [n_pool, n_tokens], or I32 [2, n_tokens] with fused_indexer_top_k
     ggml_tensor * tail_idxs     = nullptr; // I32     [kpool - 1, n_tokens]
     ggml_tensor * sel_mask      = nullptr; // F32     [n_sel, 1, 1, n_tokens] 0 for live selection slots, -inf for dead ones
     // n_new is never below 1, see build_inp_kpool
@@ -298,7 +298,9 @@ llama_model_glm5_next::llm_graph_input_kpool * llama_model_glm5_next::graph::bui
     inp->pool_cells = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_pool);
     inp->pool_idxs_dead = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, kpool, n_pool + 1);
     inp->pool_idxs  = ggml_view_2d(ctx0, inp->pool_idxs_dead, kpool, n_pool, inp->pool_idxs_dead->nb[1], 0);
-    inp->pool_mask  = ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, n_pool, n_tokens);
+    inp->pool_mask  = cparams.fused_indexer_top_k ?
+        ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, 2,      n_tokens) :
+        ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, n_pool, n_tokens);
     inp->tail_idxs  = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, kpool - 1, n_tokens);
     ggml_set_input(inp->pool_cells);
     ggml_set_input(inp->pool_idxs_dead);
