@@ -11359,9 +11359,13 @@ struct test_lightning_indexer_top_k : public test_case {
     const int top_k;
 
     const ggml_type type_K;
+    const bool range_mask;
+    const int vis_pct; // 0: mixed eval pattern, 1..100: fixed visible fraction for range perf
 
     std::string vars() override {
-        return VARS_TO_STR8(hsk, nh, kv, nb, ns, nm, top_k, type_K);
+        return vis_pct > 0 ?
+            VARS_TO_STR10(hsk, nh, kv, nb, ns, nm, top_k, type_K, range_mask, vis_pct) :
+            VARS_TO_STR9(hsk, nh, kv, nb, ns, nm, top_k, type_K, range_mask);
     }
 
     double max_err() override {
@@ -11389,8 +11393,8 @@ struct test_lightning_indexer_top_k : public test_case {
         return ((2 * hsk + 2) * nh + 1) * kv * nb * ns;
     }
 
-    test_lightning_indexer_top_k(int64_t hsk = 128, int64_t nh = 64, int64_t kv = 256, int64_t nb = 128, int64_t ns = 1, int64_t nm = 1, int top_k = 32, ggml_type type_K = GGML_TYPE_F16)
-        : hsk(hsk), nh(nh), kv(kv), nb(nb), ns(ns), nm(nm), top_k(top_k), type_K(type_K) {}
+    test_lightning_indexer_top_k(int64_t hsk = 128, int64_t nh = 64, int64_t kv = 256, int64_t nb = 128, int64_t ns = 1, int64_t nm = 1, int top_k = 32, ggml_type type_K = GGML_TYPE_F16, bool range_mask = false, int vis_pct = 0)
+        : hsk(hsk), nh(nh), kv(kv), nb(nb), ns(ns), nm(nm), top_k(top_k), type_K(type_K), range_mask(range_mask), vis_pct(vis_pct) {}
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
         ggml_tensor * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, hsk, nh, nb, ns);
@@ -11402,7 +11406,9 @@ struct test_lightning_indexer_top_k : public test_case {
         ggml_tensor * w = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, nh, nb, 1, ns);
         ggml_set_name(w, "w");
 
-        ggml_tensor * m = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, kv, nb, 1, nm);
+        ggml_tensor * m = range_mask ?
+            ggml_new_tensor_4d(ctx, GGML_TYPE_I32, 2,  nb, 1, nm) :
+            ggml_new_tensor_4d(ctx, GGML_TYPE_F16, kv, nb, 1, nm);
         ggml_set_name(m, "m");
 
         ggml_tensor * out = ggml_lightning_indexer_top_k(ctx, q, k, w, m, top_k);
@@ -11458,18 +11464,58 @@ struct test_lightning_indexer_top_k : public test_case {
             } else if (strcmp(t->name, "w") == 0) {
                 init_tensor_uniform(t, 0.5f, 1.5f);
             } else if (strcmp(t->name, "m") == 0) {
-                // every third row has less than top_k visible keys, the first row has none
-                std::vector<float> data_f32(ggml_nelements(t));
-                for (int64_t r = 0; r < nb*nm; r++) {
-                    const int64_t n_visible = r % 3 == 0 ? (r/3) % top_k : kv;
-                    for (int64_t i = 0; i < kv; i++) {
-                        const bool visible = r % 3 == 0 ? (i*7 + r) % kv < n_visible : gen() % 4 != 0;
-                        data_f32[r*kv + i] = visible ? 0.0f : -INFINITY;
+                if (range_mask) {
+                    std::vector<int32_t> data_i32(ggml_nelements(t));
+                    for (int64_t r = 0; r < nb*nm; r++) {
+                        int32_t p0 = 0;
+                        int32_t p1 = (int32_t) kv;
+                        if (vis_pct > 0) {
+                            const int32_t len = (int32_t) ((kv*vis_pct)/100);
+                            p0 = 0;
+                            p1 = len;
+                        } else if (r == 0) {
+                            p0 = 0;
+                            p1 = 0;
+                        } else if (r == 1) {
+                            p0 = (int32_t) kv/2 + 1;
+                            p1 = (int32_t) kv/2;
+                        } else if (r == 2) {
+                            p0 = -5;
+                            p1 = (int32_t) kv + 7;
+                        } else if (r % 3 == 0) {
+                            const int32_t n_visible = (int32_t) ((r/3) % top_k);
+                            p0 = (int32_t) ((r*13) % std::max<int64_t>(1, kv - n_visible + 1));
+                            p1 = p0 + n_visible;
+                        } else {
+                            const int32_t len = (int32_t) (top_k + (gen() % std::max<int64_t>(1, kv - top_k + 1)));
+                            p0 = (int32_t) (gen() % std::max<int64_t>(1, kv - len + 1));
+                            p1 = p0 + len;
+                        }
+                        data_i32[2*r + 0] = p0;
+                        data_i32[2*r + 1] = p1;
                     }
+                    ggml_backend_tensor_set(t, data_i32.data(), 0, ggml_nbytes(t));
+                } else {
+                    // every third row has less than top_k visible keys, the first row has none
+                    std::vector<float> data_f32(ggml_nelements(t));
+                    for (int64_t r = 0; r < nb*nm; r++) {
+                        if (vis_pct > 0) {
+                            const int64_t len = (kv*vis_pct)/100;
+                            for (int64_t i = 0; i < kv; i++) {
+                                data_f32[r*kv + i] = i < len ? 0.0f : -INFINITY;
+                            }
+                        } else {
+                            const int64_t n_visible = r % 3 == 0 ? (r/3) % top_k : kv;
+                            for (int64_t i = 0; i < kv; i++) {
+                                const bool visible = r % 3 == 0 ? (i*7 + r) % kv < n_visible : gen() % 4 != 0;
+                                data_f32[r*kv + i] = visible ? 0.0f : -INFINITY;
+                            }
+                        }
+                    }
+                    std::vector<ggml_fp16_t> data_f16(data_f32.size());
+                    ggml_fp32_to_fp16_row(data_f32.data(), data_f16.data(), data_f16.size());
+                    ggml_backend_tensor_set(t, data_f16.data(), 0, ggml_nbytes(t));
                 }
-                std::vector<ggml_fp16_t> data_f16(data_f32.size());
-                ggml_fp32_to_fp16_row(data_f32.data(), data_f16.data(), data_f16.size());
-                ggml_backend_tensor_set(t, data_f16.data(), 0, ggml_nbytes(t));
             } else {
                 init_tensor_uniform(t);
             }
@@ -15891,28 +15937,32 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     }
 
     // lightning_indexer_top_k
-    for (int bs : { 1, 2, 67 }) {
-        for (int nh : { 4, 32, 64 }) {
-            for (auto [ns, nm] : { std::pair{1, 1}, std::pair{4, 4}, std::pair{4, 1} }) {
-                for (int top_k : { 32, 256 }) {
-                    for (ggml_type type_K : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
-                        test_cases.emplace_back(new test_lightning_indexer_top_k(128, nh, 256, bs, ns, nm, top_k, type_K));
+    for (bool range_mask : { false, true }) {
+        for (int bs : { 1, 2, 67 }) {
+            for (int nh : { 4, 32, 64 }) {
+                for (auto [ns, nm] : { std::pair{1, 1}, std::pair{4, 4}, std::pair{4, 1} }) {
+                    for (int top_k : { 32, 256 }) {
+                        for (ggml_type type_K : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
+                            test_cases.emplace_back(new test_lightning_indexer_top_k(128, nh, 256, bs, ns, nm, top_k, type_K, range_mask));
+                        }
                     }
                 }
             }
         }
     }
 
-    for (int kv : { 1, 7, 65 }) {
-        test_cases.emplace_back(new test_lightning_indexer_top_k(128, 64, kv, 32, 4, 1, std::min(kv, 4), GGML_TYPE_F16));
+    for (bool range_mask : { false, true }) {
+        for (int kv : { 1, 7, 65 }) {
+            test_cases.emplace_back(new test_lightning_indexer_top_k(128, 64, kv, 32, 4, 1, std::min(kv, 4), GGML_TYPE_F16, range_mask));
+        }
+
+        // Qwen3.8-Flash-Next pooled indexer prefill
+        test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 1088, 1024, 1, 1, 128, GGML_TYPE_F32, range_mask));
+        test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 1088, 1024, 1, 1, 128, GGML_TYPE_Q4_0, range_mask));
+
+        // the scores of the batch do not fit in one chunk of the CUDA backend
+        test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 16384, 1100, 1, 1, 512, GGML_TYPE_F32, range_mask));
     }
-
-    // Qwen3.8-Flash-Next pooled indexer prefill
-    test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 1088, 1024, 1, 1, 128, GGML_TYPE_F32));
-    test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 1088, 1024, 1, 1, 128, GGML_TYPE_Q4_0));
-
-    // the scores of the batch do not fit in one chunk of the CUDA backend
-    test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 16384, 1100, 1, 1, 512, GGML_TYPE_F32));
 
     return test_cases;
 }
@@ -15968,6 +16018,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     // Qwen3.8-Flash-Next pooled indexer prefill.
     test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F32));
     test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_Q4_0));
+    for (int vis_pct : { 100, 50, 25, 5 }) {
+        for (bool range_mask : { false, true }) {
+            test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 65600, 1024, 1, 1, 512, GGML_TYPE_Q8_0, range_mask, vis_pct));
+            test_cases.emplace_back(new test_lightning_indexer_top_k(128, 4, 65600,    1, 1, 1, 512, GGML_TYPE_Q8_0, range_mask, vis_pct));
+            test_cases.emplace_back(new test_lightning_indexer_top_k(128, 32, 65600, 256, 1, 1, 512, GGML_TYPE_Q8_0, range_mask, vis_pct));
+        }
+    }
     // SWIGLU at a 27B-class FFN width, fused [gate|up] vs split operands
     // note: same bytes either way, so a backend that indexes them differently shows it here
     for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {

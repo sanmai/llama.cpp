@@ -2539,7 +2539,8 @@ extern "C" {
 
     // DSA lightning indexer and top k in one op, the scores [n_kv, n_batch] are not stored
     //
-    // res: [top_k, n_batch, 1, ne3] i32
+    // mask: [n_kv, n_batch, 1, nem3] f16 additive mask, or [2, n_batch, 1, nem3] i32 [start, end) visible range per token
+    // res:  [top_k, n_batch, 1, ne3] i32
     //
     // the picks of ggml_top_k(ggml_lightning_indexer(q, k, weights, mask), top_k), in no particular order
     // a pick with a -inf or NaN score is set to n_kv; with NaN scores in a row, the backends may pick other cells

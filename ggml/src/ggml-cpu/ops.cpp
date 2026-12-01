@@ -12775,10 +12775,12 @@ void ggml_compute_forward_lightning_indexer_top_k(
     const ggml_tensor * w = dst->src[2]; // weights
     const ggml_tensor * m = dst->src[3]; // mask
 
+    const bool mask_is_range = m->type == GGML_TYPE_I32;
+
     GGML_ASSERT(dst->type  == GGML_TYPE_I32);
     GGML_ASSERT(   q->type == GGML_TYPE_F32);
     GGML_ASSERT(   w->type == GGML_TYPE_F32);
-    GGML_ASSERT(   m->type == GGML_TYPE_F16);
+    GGML_ASSERT(mask_is_range ? m->ne[0] == 2 : m->type == GGML_TYPE_F16);
 
     GGML_ASSERT(dst->nb[0] == ggml_type_size(dst->type));
     GGML_ASSERT(  q->nb[0] == ggml_type_size(  q->type));
@@ -12805,22 +12807,46 @@ void ggml_compute_forward_lightning_indexer_top_k(
 
     for (int s = 0; s < n_stream; ++s) {
         for (int t = ith; t < n_tokens; t += nth) {
-            const float       *   w_row =       (float *) ((char *)   w->data + t*  w->nb[1] +            s*  w->nb[3]);
-            const ggml_fp16_t *   m_row = (ggml_fp16_t *) ((char *)   m->data + t*  m->nb[1] + (s%m->ne[3])*  m->nb[3]);
-            int32_t           * dst_row =     (int32_t *) ((char *) dst->data + t*dst->nb[1] +            s*dst->nb[3]);
+            const float * w_row   = (float   *) ((char *)   w->data + t*  w->nb[1] + s*  w->nb[3]);
+            int32_t     * dst_row = (int32_t *) ((char *) dst->data + t*dst->nb[1] + s*dst->nb[3]);
+            const char  * m_ptr   = (char    *)           m->data   + t*  m->nb[1] + (s%m->ne[3])*m->nb[3];
+
+            int ik0 = 0;
+            int ik1 = n_kv;
+            if (mask_is_range) {
+                const int32_t * rng = (const int32_t *) m_ptr;
+                ik0 = std::max(0,   std::min(n_kv, rng[0]));
+                ik1 = std::max(ik0, std::min(n_kv, rng[1]));
+            }
+
+            if (ik0 == ik1) {
+                std::fill_n(dst_row, top_k, n_kv);
+                continue;
+            }
+
             for (int ik = 0; ik < n_kv; ++ik) {
+                picks[ik] = ik;
+            }
+            for (int ik = 0; ik < ik0; ++ik) {
+                score[ik] = -INFINITY;
+            }
+            const ggml_fp16_t * m_row = mask_is_range ? nullptr : (const ggml_fp16_t *) m_ptr;
+            for (int ik = ik0; ik < ik1; ++ik) {
                 const char  * k_row = (char *) k->data + ik*k->nb[2] + s*k->nb[3];
                 const float * k_f32 = (const float *) k_row;
                 if (k_to_float) {
                     k_to_float(k_row, k_row_f32, n_embd);
                     k_f32 = k_row_f32;
                 }
-                score[ik] = ggml_lightning_indexer_score(q, k_f32, w_row, t, s) + GGML_CPU_FP16_TO_FP32(m_row[ik]);
-                // a NaN breaks the ordering of partial_sort, and a NaN pick is dead
-                if (std::isnan(score[ik])) {
-                    score[ik] = -INFINITY;
+                float val = ggml_lightning_indexer_score(q, k_f32, w_row, t, s);
+                if (m_row != nullptr) {
+                    val += GGML_CPU_FP16_TO_FP32(m_row[ik]);
                 }
-                picks[ik] = ik;
+                // a NaN breaks the ordering of partial_sort, and a NaN pick is dead
+                score[ik] = std::isnan(val) ? -INFINITY : val;
+            }
+            for (int ik = ik1; ik < n_kv; ++ik) {
+                score[ik] = -INFINITY;
             }
 
             std::partial_sort(picks, picks + top_k, picks + n_kv, cmp_top_k{score});
