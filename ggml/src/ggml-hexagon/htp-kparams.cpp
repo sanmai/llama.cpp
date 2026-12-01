@@ -334,8 +334,8 @@ static bool htp_kparams_solve_flash_attn(
         return false;
     }
 
-    // K/V row lists and bias are not supported
-    if (op->src[5] != nullptr || ggml_flash_attn_ext_has_bias(op)) {
+    // K/V row lists, bias and cell lists (kv_idxs) are not supported
+    if (op->src[5] != nullptr || ggml_flash_attn_ext_has_bias(op) || op->src[8] != nullptr) {
         return false;
     }
 

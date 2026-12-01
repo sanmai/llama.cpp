@@ -157,6 +157,11 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
         return false;
     }
 
+    // K/V cell lists (ggml_flash_attn_ext_set_kv_idxs)
+    if (op->op == GGML_OP_FLASH_ATTN_EXT && op->src[8] != nullptr) {
+        return false;
+    }
+
     GGML_ASSERT(ggml_backend_dev_is_meta(dev));
     const ggml_backend_meta_device_context * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     return std::all_of(meta_dev_ctx->simple_devs.begin(), meta_dev_ctx->simple_devs.end(),
