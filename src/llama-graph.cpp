@@ -3256,16 +3256,17 @@ ggml_tensor * llm_graph_context::build_attn_mha(
             cur = ggml_flash_attn_ext(ctx0, q, k, v, kq_mask, kq_scale, hparams.f_max_alibi_bias,
                                       hparams.attn_soft_cap ? hparams.f_attn_logit_softcapping : 0.0f);
         }
-        if (kv_idxs) {
-            ggml_flash_attn_ext_set_kv_idxs(cur, kv_idxs);
-        }
-        res->add_fused_node({kv_rows ? LLM_FUSED_OP_FLASH_ATTN_KV_ROWS : kv_idxs ? LLM_FUSED_OP_FLASH_ATTN_KV_IDXS : LLM_FUSED_OP_FLASH_ATTN, cur, il});
 
         ggml_flash_attn_ext_set_bias(cur, bias, bias_idxs);
         ggml_flash_attn_ext_set_sinks(cur, sinks);
         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
         ggml_prec_set_acc(cur, GGML_PREC_F32);
+
+        if (kv_idxs) {
+            cur = build_flash_attn_ext_kv_idxs(cur, kv_idxs);
+        }
+        res->add_fused_node({kv_rows ? LLM_FUSED_OP_FLASH_ATTN_KV_ROWS : kv_idxs ? LLM_FUSED_OP_FLASH_ATTN_KV_IDXS : LLM_FUSED_OP_FLASH_ATTN, cur, il});
 
         if (v_mla) {
 #if 0
@@ -3712,6 +3713,24 @@ ggml_tensor * llm_graph_context::build_top_k_mask(
 
     // combine with the original kq mask
     return ggml_add(ctx0, kq_mask_top_k, kq_mask);
+}
+
+ggml_tensor * llm_graph_context::build_flash_attn_ext_kv_idxs(
+        ggml_tensor * fa,
+        ggml_tensor * kv_idxs) const {
+    const ggml_tensor * q = fa->src[0];
+
+    GGML_ASSERT(fa->op == GGML_OP_FLASH_ATTN_EXT);
+    GGML_ASSERT(fa->src[5] == nullptr && fa->src[6] == nullptr && fa->src[7] == nullptr); // no K/V row lists, no bias
+    GGML_ASSERT(kv_idxs->type == GGML_TYPE_I32 && ggml_is_contiguous(kv_idxs));
+    GGML_ASSERT(kv_idxs->ne[1] == q->ne[1] && kv_idxs->ne[2] == 1 && kv_idxs->ne[3] == q->ne[3]);
+
+    ggml_tensor * args[] = { fa->src[0], fa->src[1], fa->src[2], fa->src[3], fa->src[4], kv_idxs };
+    ggml_tensor * res = ggml_custom_4d(ctx0, fa->type, fa->ne[0], fa->ne[1], fa->ne[2], fa->ne[3], args, 6, nullptr,
+            GGML_N_TASKS_MAX, const_cast<char *>("ggml_internal_flash_attn_ext_kv_idxs"));
+    memcpy(&res->op_params[GGML_INTERNAL_OP_PARAMS], fa->op_params, sizeof(res->op_params) - GGML_INTERNAL_OP_PARAMS*sizeof(int32_t));
+
+    return res;
 }
 
 ggml_tensor * llm_graph_context::build_lightning_indexer_top_k(

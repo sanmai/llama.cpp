@@ -1456,6 +1456,13 @@ struct llm_graph_context {
             ggml_tensor * top_k,   // [n_top, n_tokens]
                     int   il) const;
 
+    // fa with the K/V cells of each query (an internal op): the dense selection mask is not needed
+    // kv_idxs: [n_idx, n_batch, 1, ne3] I32, a cell outside [0, n_kv) is an unused slot, the cells of one query are distinct
+    // the mask of fa is optional and stays in cell space: query j adds mask[kv_idxs[i, j], j]
+    ggml_tensor * build_flash_attn_ext_kv_idxs(
+            ggml_tensor * fa,
+            ggml_tensor * kv_idxs) const;
+
     // the picks of ggml_top_k(ggml_lightning_indexer(q, k, weights, mask), top_k), in no particular order,
     // the scores [n_kv, n_tokens] are not stored; a pick with a -inf or NaN score is set to n_kv
     ggml_tensor * build_lightning_indexer_top_k(
@@ -1465,7 +1472,7 @@ struct llm_graph_context {
             ggml_tensor * mask,    // [n_kv, n_tokens, 1, n_stream or 1]
                 int64_t   top_k) const;
 
-    // the member cells of the picked blocks for ggml_flash_attn_ext_set_kv_idxs: [n_blk*n_top, n_tokens]
+    // the member cells of the picked blocks for build_flash_attn_ext_kv_idxs: [n_blk*n_top, n_tokens]
     // the cells of a pick with a -inf score are set to -1
     // score == nullptr: a dead pick is n_pick (build_lightning_indexer_top_k) and blocks has the block n_pick for it
     ggml_tensor * build_top_k_cells(

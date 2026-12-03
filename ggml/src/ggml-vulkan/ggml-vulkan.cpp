@@ -17597,10 +17597,6 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
             }
         case GGML_OP_FLASH_ATTN_EXT:
             {
-                // K/V cell lists (kv_idxs) are not supported
-                if (ggml_flash_attn_ext_has_kv_idxs(op)) {
-                    return false;
-                }
                 if (ggml_flash_attn_ext_has_bias(op) && !ggml_flash_attn_ext_bias_is_indexed(op)) {
                     return false;
                 }

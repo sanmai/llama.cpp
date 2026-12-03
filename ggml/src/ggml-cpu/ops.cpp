@@ -12261,6 +12261,16 @@ static size_t ggml_internal_lightning_indexer_top_k_work_size(const ggml_tensor 
     return sizeof(float)*(k->ne[0] + 2*k->ne[2])*n_tasks;
 }
 
+static void ggml_compute_forward_internal_flash_attn_ext_kv_idxs(const ggml_compute_params * params, ggml_tensor * dst) {
+    ggml_tensor fa = ggml_flash_attn_ext_kv_idxs_node(dst);
+    ggml_compute_forward_flash_attn_ext(params, &fa);
+}
+
+static size_t ggml_internal_flash_attn_ext_kv_idxs_work_size(const ggml_tensor * dst, int n_tasks) {
+    const ggml_tensor fa = ggml_flash_attn_ext_kv_idxs_node(dst);
+    return ggml_cpu_flash_attn_ext_work_size(&fa, n_tasks);
+}
+
 typedef void   (*ggml_internal_op_fun)(const ggml_compute_params * params, ggml_tensor * dst);
 typedef size_t (*ggml_internal_op_work_size_fun)(const ggml_tensor * dst, int n_tasks);
 
@@ -12273,6 +12283,7 @@ struct ggml_internal_op {
 static const ggml_internal_op ggml_internal_ops[] = {
     { "ggml_internal_saxpy",                   ggml_compute_forward_internal_saxpy,          nullptr },
     { "ggml_internal_lightning_indexer_top_k", ggml_compute_forward_lightning_indexer_top_k, ggml_internal_lightning_indexer_top_k_work_size },
+    { GGML_INTERNAL_FLASH_ATTN_EXT_KV_IDXS,    ggml_compute_forward_internal_flash_attn_ext_kv_idxs, ggml_internal_flash_attn_ext_kv_idxs_work_size },
 };
 
 static const ggml_internal_op * ggml_internal_op_find(const char * id) {

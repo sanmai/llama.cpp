@@ -10572,7 +10572,7 @@ struct test_flash_attn_ext_mask_bcast : public test_flash_attn_ext {
     }
 };
 
-// GGML_OP_FLASH_ATTN_EXT over a list of K/V cells per query (ggml_flash_attn_ext_set_kv_idxs)
+// ggml_internal_flash_attn_ext_kv_idxs: GGML_OP_FLASH_ATTN_EXT over a list of K/V cells per query
 struct test_flash_attn_ext_kv_idxs : public test_case {
     const int64_t hs;
     const int64_t nh;      // K/V heads
@@ -10618,9 +10618,14 @@ struct test_flash_attn_ext_kv_idxs : public test_case {
         ggml_tensor * idxs = ggml_new_tensor_4d(ctx, GGML_TYPE_I32, n_idx, nb, 1, n_seq);
         ggml_set_name(idxs, "idxs");
 
-        ggml_tensor * out = ggml_flash_attn_ext(ctx, q, k, v, m, 1.0f/sqrtf(hs), 0.0f, 0.0f);
-        ggml_flash_attn_ext_set_kv_idxs(out, idxs);
-        ggml_prec_set_acc(out, GGML_PREC_F32);
+        // the inputs of ggml_flash_attn_ext and the cell lists, its op params after the custom op params:
+        // scale, max_bias, logit_softcap, precision
+        ggml_tensor * args[] = { q, k, v, m, nullptr, idxs };
+        ggml_tensor * out = ggml_custom_4d(ctx, GGML_TYPE_F32, hs, nh*gqa, nb, n_seq, args, 6, nullptr,
+                GGML_N_TASKS_MAX, const_cast<char *>("ggml_internal_flash_attn_ext_kv_idxs"));
+        const float params[] = { 1.0f/sqrtf(hs), 0.0f, 0.0f };
+        memcpy(&out->op_params[GGML_INTERNAL_OP_PARAMS], params, sizeof(params));
+        out->op_params[GGML_INTERNAL_OP_PARAMS + 3] = GGML_PREC_F32;
         ggml_set_name(out, "out");
 
         return out;

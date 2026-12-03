@@ -157,8 +157,8 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
         return false;
     }
 
-    // K/V cell lists (ggml_flash_attn_ext_set_kv_idxs)
-    if (ggml_flash_attn_ext_has_kv_idxs(op)) {
+    // the generic split of a custom op does not split the heads of q, k and v
+    if (ggml_internal_op_is(op, GGML_INTERNAL_FLASH_ATTN_EXT_KV_IDXS)) {
         return false;
     }
 
