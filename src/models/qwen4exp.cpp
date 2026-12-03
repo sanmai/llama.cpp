@@ -885,7 +885,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     if (cparams.fused_indexer_top_k) {
         GGML_ASSERT(cparams.fused_kv_idxs);
 
-        ggml_tensor * top_k = ggml_lightning_indexer_top_k(ctx0, q, pooled, weights, inp_kpool->pool_mask, n_top_pool); // [n_top_pool, n_tokens], unordered
+        ggml_tensor * top_k = build_lightning_indexer_top_k(q, pooled, weights, inp_kpool->pool_mask, n_top_pool); // [n_top_pool, n_tokens], unordered
         res->add_fused_node({LLM_FUSED_OP_LIGHTNING_INDEXER_TOP_K, top_k, il});
         cb(top_k, "indexer_top_k", il);
 

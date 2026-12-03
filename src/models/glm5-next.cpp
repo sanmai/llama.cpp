@@ -950,7 +950,7 @@ ggml_tensor * llama_model_glm5_next::graph::build_kpool_select(
         if (cparams.fused_indexer_top_k) {
             GGML_ASSERT(cparams.fused_kv_idxs);
 
-            ggml_tensor * top_k = ggml_lightning_indexer_top_k(ctx0, iq, pooled, weights, inp_kpool->pool_mask, n_top_pool); // [n_top_pool, n_tokens], UNORDERED
+            ggml_tensor * top_k = build_lightning_indexer_top_k(iq, pooled, weights, inp_kpool->pool_mask, n_top_pool); // [n_top_pool, n_tokens], UNORDERED
             res->add_fused_node({LLM_FUSED_OP_LIGHTNING_INDEXER_TOP_K, top_k, il});
 
             sel_idx = build_top_k_cells(top_k, nullptr, inp_kpool->pool_idxs_dead);

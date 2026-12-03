@@ -12254,19 +12254,31 @@ static void ggml_compute_forward_internal_saxpy(
     }
 }
 
-typedef void (*ggml_internal_op_fun)(const ggml_compute_params * params, ggml_tensor * dst);
+// per task: one dequantized key, the scores and the sorted keys of one token
+static size_t ggml_internal_lightning_indexer_top_k_work_size(const ggml_tensor * dst, int n_tasks) {
+    const ggml_tensor * k = dst->src[1];
 
-static const struct {
-    const char         * id;
-    ggml_internal_op_fun fun;
-} ggml_internal_ops[] = {
-    { "ggml_internal_saxpy", ggml_compute_forward_internal_saxpy },
+    return sizeof(float)*(k->ne[0] + 2*k->ne[2])*n_tasks;
+}
+
+typedef void   (*ggml_internal_op_fun)(const ggml_compute_params * params, ggml_tensor * dst);
+typedef size_t (*ggml_internal_op_work_size_fun)(const ggml_tensor * dst, int n_tasks);
+
+struct ggml_internal_op {
+    const char                   * id;
+    ggml_internal_op_fun           fun;
+    ggml_internal_op_work_size_fun work_size; // NULL: no work buffer
 };
 
-static ggml_internal_op_fun ggml_internal_op_find(const char * id) {
+static const ggml_internal_op ggml_internal_ops[] = {
+    { "ggml_internal_saxpy",                   ggml_compute_forward_internal_saxpy,          nullptr },
+    { "ggml_internal_lightning_indexer_top_k", ggml_compute_forward_lightning_indexer_top_k, ggml_internal_lightning_indexer_top_k_work_size },
+};
+
+static const ggml_internal_op * ggml_internal_op_find(const char * id) {
     for (const auto & op : ggml_internal_ops) {
         if (strcmp(op.id, id) == 0) {
-            return op.fun;
+            return &op;
         }
     }
     return nullptr;
@@ -12274,6 +12286,15 @@ static ggml_internal_op_fun ggml_internal_op_find(const char * id) {
 
 bool ggml_cpu_internal_op_supported(const char * id) {
     return ggml_internal_op_find(id) != nullptr;
+}
+
+size_t ggml_cpu_internal_op_work_size(const ggml_tensor * op, int n_tasks) {
+    const char * id = ggml_internal_op_id(op);
+    if (id == nullptr) {
+        return 0;
+    }
+    const ggml_internal_op * iop = ggml_internal_op_find(id);
+    return iop != nullptr && iop->work_size != nullptr ? iop->work_size(op, n_tasks) : 0;
 }
 
 // ggml_compute_forward_custom
@@ -12287,11 +12308,11 @@ void ggml_compute_forward_custom(
 
     if (p.fun == NULL) {
         const char * id = (const char *) p.userdata;
-        const ggml_internal_op_fun fun = ggml_internal_op_find(id);
-        if (fun == nullptr) {
+        const ggml_internal_op * iop = ggml_internal_op_find(id);
+        if (iop == nullptr) {
             GGML_ABORT("%s: unknown internal op '%s'", __func__, id);
         }
-        fun(params, dst);
+        iop->fun(params, dst);
         return;
     }
 
@@ -12840,6 +12861,9 @@ void ggml_compute_forward_lightning_indexer_top_k(
     GGML_ASSERT(   q->type == GGML_TYPE_F32);
     GGML_ASSERT(   w->type == GGML_TYPE_F32);
     GGML_ASSERT(   m->type == GGML_TYPE_F16);
+
+    GGML_ASSERT(q->ne[0] == k->ne[0] && k->ne[1] == 1 && m->ne[0] == k->ne[2]);
+    GGML_ASSERT(dst->ne[0] <= k->ne[2] && dst->ne[1] == q->ne[2] && dst->ne[3] == q->ne[3]);
 
     GGML_ASSERT(dst->nb[0] == ggml_type_size(dst->type));
     GGML_ASSERT(  q->nb[0] == ggml_type_size(  q->type));

@@ -11508,7 +11508,7 @@ struct test_lightning_indexer : public test_case {
     }
 };
 
-// GGML_OP_LIGHTNING_INDEXER_TOP_K
+// ggml_internal_lightning_indexer_top_k
 struct test_lightning_indexer_top_k : public test_case {
     const int64_t hsk; // indexer K head size
     const int64_t nh; // num indexer heads
@@ -11565,7 +11565,8 @@ struct test_lightning_indexer_top_k : public test_case {
         ggml_tensor * m = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, kv, nb, 1, nm);
         ggml_set_name(m, "m");
 
-        ggml_tensor * out = ggml_lightning_indexer_top_k(ctx, q, k, w, m, top_k);
+        ggml_tensor * args[] = { q, k, w, m };
+        ggml_tensor * out = ggml_custom_4d(ctx, GGML_TYPE_I32, top_k, nb, 1, ns, args, 4, nullptr, GGML_N_TASKS_MAX, const_cast<char *>("ggml_internal_lightning_indexer_top_k"));
         ggml_set_name(out, "out");
 
         return out;

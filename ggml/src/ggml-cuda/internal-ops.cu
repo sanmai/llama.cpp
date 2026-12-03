@@ -1,4 +1,5 @@
 #include "internal-ops.cuh"
+#include "lightning-indexer.cuh"
 
 #define CUDA_SAXPY_BLOCK_SIZE 256
 
@@ -35,6 +36,10 @@ static void ggml_cuda_internal_saxpy(ggml_backend_cuda_context & ctx, ggml_tenso
         (const float *) x->data, (const float *) y->data, (float *) dst->data, a, n);
 }
 
+static bool ggml_cuda_internal_lightning_indexer_top_k_supported(const ggml_tensor * op) {
+    return op->type == GGML_TYPE_I32 && ggml_cuda_lightning_indexer_supported(ggml_cuda_get_device(), op);
+}
+
 struct ggml_cuda_internal_op {
     const char * id;
     bool (*supported)(const ggml_tensor * op);
@@ -42,7 +47,8 @@ struct ggml_cuda_internal_op {
 };
 
 static const ggml_cuda_internal_op ggml_cuda_internal_ops[] = {
-    { "ggml_internal_saxpy", ggml_cuda_internal_saxpy_supported, ggml_cuda_internal_saxpy },
+    { "ggml_internal_saxpy",                   ggml_cuda_internal_saxpy_supported,                   ggml_cuda_internal_saxpy },
+    { "ggml_internal_lightning_indexer_top_k", ggml_cuda_internal_lightning_indexer_top_k_supported, ggml_cuda_lightning_indexer_top_k },
 };
 
 static const ggml_cuda_internal_op * ggml_cuda_internal_op_find(const ggml_tensor * op) {

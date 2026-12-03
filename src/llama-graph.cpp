@@ -3714,6 +3714,20 @@ ggml_tensor * llm_graph_context::build_top_k_mask(
     return ggml_add(ctx0, kq_mask_top_k, kq_mask);
 }
 
+ggml_tensor * llm_graph_context::build_lightning_indexer_top_k(
+        ggml_tensor * q,
+        ggml_tensor * k,
+        ggml_tensor * weights,
+        ggml_tensor * mask,
+            int64_t   top_k) const {
+    GGML_ASSERT(top_k > 0 && top_k <= k->ne[2]);
+    GGML_ASSERT(k->ne[2] <= INT32_MAX); // a dead pick is set to n_kv in the I32 result
+
+    ggml_tensor * args[] = { q, k, weights, mask };
+    return ggml_custom_4d(ctx0, GGML_TYPE_I32, top_k, q->ne[2], 1, q->ne[3], args, 4, nullptr, GGML_N_TASKS_MAX,
+            const_cast<char *>("ggml_internal_lightning_indexer_top_k"));
+}
+
 ggml_tensor * llm_graph_context::build_top_k_cells(
         ggml_tensor * top_k,
         ggml_tensor * score,
@@ -3723,7 +3737,7 @@ ggml_tensor * llm_graph_context::build_top_k_cells(
 
     ggml_tensor * cells = ggml_get_rows(ctx0, blocks, ggml_reshape_1d(ctx0, top_k, n_top*n_tokens)); // [n_blk, n_top*n_tokens]
 
-    // ggml_lightning_indexer_top_k picks: a dead pick reads the last block
+    // build_lightning_indexer_top_k picks: a dead pick reads the last block
     if (score == nullptr) {
         return ggml_reshape_2d(ctx0, cells, n_blk*n_top, n_tokens);
     }
