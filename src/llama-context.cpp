@@ -410,6 +410,19 @@ llama_context::llama_context(
         }
     }
 
+    {
+        // LLAMA_GRAPH_CHUNK: the tokens of a chunk of a full ubatch, 0 = no chunks
+        const char * LLAMA_GRAPH_CHUNK = getenv("LLAMA_GRAPH_CHUNK");
+
+        const uint32_t n_chunk_tokens = LLAMA_GRAPH_CHUNK && *LLAMA_GRAPH_CHUNK ? std::max(0, atoi(LLAMA_GRAPH_CHUNK)) : LLM_GRAPH_CHUNK_TOKENS;
+
+        cparams.n_chunks = model.graph_nodes_per_chunk() > 0 ? llm_graph_n_chunks(cparams, n_chunk_tokens) : 1;
+
+        if (cparams.n_chunks > 1) {
+            LLAMA_LOG_INFO("%s: token chunks of a ubatch: %u\n", __func__, cparams.n_chunks);
+        }
+    }
+
     LLAMA_LOG_INFO("%s: n_seq_max             = %u\n",   __func__, cparams.n_seq_max);
     LLAMA_LOG_INFO("%s: n_ctx                 = %u\n",   __func__, cparams.n_ctx);
     LLAMA_LOG_INFO("%s: n_ctx_seq             = %u\n",   __func__, cparams.n_ctx_seq);
@@ -2236,7 +2249,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
     }
 
-    GGML_ASSERT(n_tokens_all <= cparams.n_batch);
+    if (n_tokens_all > cparams.n_batch) {
+        LLAMA_LOG_ERROR("%s: n_tokens = %u exceeds n_batch = %u\n",
+                __func__, n_tokens_all, cparams.n_batch);
+        return -1;
+    }
 
     if (llm_graph_pools_spans(cparams) && balloc->get_n_spans() > LLAMA_MAX_POOL_SPANS) {
         LLAMA_LOG_ERROR("%s: too many spans to pool, n_spans = %u > %d\n", __func__, balloc->get_n_spans(), LLAMA_MAX_POOL_SPANS);
@@ -2250,7 +2267,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         return -1;
     }
 
-    GGML_ASSERT((cparams.causal_attn || cparams.n_ubatch >= n_tokens_all) && "non-causal attention requires n_ubatch >= n_tokens");
+    if (!cparams.causal_attn && n_tokens_all > cparams.n_ubatch) {
+        LLAMA_LOG_ERROR("%s: non-causal attention requires n_ubatch >= n_tokens (n_ubatch = %u, n_tokens = %u)\n",
+                __func__, cparams.n_ubatch, n_tokens_all);
+        return -1;
+    }
 
     // TODO: this clear of the buffer can easily be forgotten - need something better
     // sync first so any in-flight async copies into embd_seq complete before it is freed
@@ -2936,6 +2957,11 @@ uint32_t llama_context::graph_max_nodes() const {
     // which the per-tensor estimates above do not cover for models with few tensors per layer
     if (cparams.moe_cache_size > 0) {
         res += 32u*model.hparams.n_layer_all;
+    }
+
+    // llm_graph_context::build_chunked: each token chunk of a layer has its own nodes
+    if (cparams.n_chunks > 1) {
+        res += model.layers.size()*cparams.n_chunks*model.graph_nodes_per_chunk();
     }
 
     // a quantized KV cache may rotate Q and K (K cache) and V and the attention output (V cache) of each layer,
