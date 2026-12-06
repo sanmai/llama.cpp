@@ -2515,7 +2515,8 @@ extern "C" {
     // q:       [n_embd_idx, n_head_idx, n_batch, ne3 ]
     // k:       [n_embd_idx, 1,          n_kv,    ne3 ]
     // weights: [n_head_idx, n_batch,    1,       ne3 ] !! prescaled !!
-    // mask:    [n_kv,       n_batch,    1,       ne33] !! f16 !!
+    // mask:    [n_kv,       n_batch,    1,       ne33] !! f16 !! additive mask, or
+    //          [2,          n_batch,    1,       ne33] i32 visible range [start, end) per token, -inf outside
     // res:     [n_kv,       n_batch,    1,       ne3 ]
     //
     // broadcast:

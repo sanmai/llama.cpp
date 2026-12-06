@@ -12727,10 +12727,12 @@ void ggml_compute_forward_lightning_indexer(
     const ggml_tensor * w = dst->src[2]; // weights
     const ggml_tensor * m = dst->src[3]; // mask
 
+    const bool mask_is_range = m->type == GGML_TYPE_I32;
+
     GGML_ASSERT(dst->type  == GGML_TYPE_F32);
     GGML_ASSERT(   q->type == GGML_TYPE_F32);
     GGML_ASSERT(   w->type == GGML_TYPE_F32);
-    GGML_ASSERT(   m->type == GGML_TYPE_F16);
+    GGML_ASSERT(mask_is_range ? m->ne[0] == 2 : m->type == GGML_TYPE_F16);
 
     GGML_TENSOR_LOCALS(int64_t, neq,  q, ne)
     GGML_TENSOR_LOCALS(size_t,  nbq,  q, nb)
@@ -12775,9 +12777,24 @@ void ggml_compute_forward_lightning_indexer(
     for (int s = 0; s < n_stream; ++s) {
         for (int t = 0; t < n_tokens; ++t) {
             const float       *   w_row =       (float *) ((char *)   w->data + t*nbw1 +        s*nbw3);
-            const ggml_fp16_t *   m_row = (ggml_fp16_t *) ((char *)   m->data + t*nbm1 + (s%nem3)*nbm3);
+            const char        *   m_ptr =                 (char *)    m->data + t*nbm1 + (s%nem3)*nbm3;
+            const ggml_fp16_t *   m_row = mask_is_range ? nullptr : (const ggml_fp16_t *) m_ptr;
             float             * dst_row =       (float *) ((char *) dst->data + t*nb1  +        s*nb3 );
+
+            // the visible range [ik0, ik1) of a range mask
+            int ik0 = 0;
+            int ik1 = n_kv;
+            if (mask_is_range) {
+                const int32_t * rng = (const int32_t *) m_ptr;
+                ik0 = std::max(0,   std::min(n_kv, rng[0]));
+                ik1 = std::max(ik0, std::min(n_kv, rng[1]));
+            }
+
             for (int ik = ir0; ik < ir1; ++ik) {
+                if (ik < ik0 || ik >= ik1) {
+                    dst_row[ik] = -INFINITY;
+                    continue;
+                }
                 char * k_row = (char *) k->data + ik*nbk2 + s*nbk3;
                 if (k_to_float) {
                     k_to_float(k_row, k_row_f32, n_embd);
@@ -12794,7 +12811,7 @@ void ggml_compute_forward_lightning_indexer(
                     score += MAX(qk, 0.0f) * w_row[h];
                 }
                 // apply mask
-                dst_row[ik] = score + GGML_CPU_FP16_TO_FP32(m_row[ik]);
+                dst_row[ik] = m_row ? score + GGML_CPU_FP16_TO_FP32(m_row[ik]) : score;
             }
         }
     }

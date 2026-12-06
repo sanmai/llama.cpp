@@ -1988,6 +1988,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         if (ggml_cuda_match_moe_weighted_reduction(cgraph, i, match)) {
             const int output_idx = i + match.node_count - 1;
             if (ggml_cuda_check_fusion_memory_ranges(cgraph, i, match.node_count, &output_idx, 1)) {
+                if (getenv("TMP_FUSION_TRACE")) { static int n = 0; if (n++ < 3) GGML_LOG_INFO("TMP_FUSION_TRACE weighted reduction %s\n", match.dst->name); }
                 ggml_cuda_op_moe_weighted_reduction(
                     *cuda_ctx, match.experts, match.expert_scale, match.weights, match.dst);
                 return match.node_count - 1;
@@ -2533,7 +2534,10 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
 
         ggml_cuda_moe_weighted_reduction_match match;
         if (ggml_cuda_match_moe_weighted_reduction(cgraph, i, match)) {
-            params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(match.experts), match.dst);
+            // no dependency for the experts: a second child stops the weighting from reusing their memory in place,
+            // which costs a tensor of the size of the experts that the fused kernel never writes; in place, the
+            // weighted experts keep that memory until the sum reads the last of them
+            if (getenv("TMP_KEEP_EXPERTS_DEP")) params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(match.experts), match.dst);
             params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(match.weights), match.dst);
             if (match.expert_scale != nullptr) {
                 params->add_alloc_dep(
