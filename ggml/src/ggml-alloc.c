@@ -299,6 +299,11 @@ static struct buffer_address ggml_dyn_tallocr_alloc(struct ggml_dyn_tallocr * al
     }
 #endif
 
+    if (getenv("TMP_ALLOC_PEAK") && addr.offset + size > chunk->max_size && addr.offset + size > ((size_t) 1 << 30)) {
+        GGML_LOG_INFO("TMP_ALLOC_PEAK %.1f MiB at %s %s [%lld %lld %lld %lld] %.1f MiB\n", (addr.offset + size)/1048576.0,
+            ggml_op_desc(tensor), tensor->name, (long long) tensor->ne[0], (long long) tensor->ne[1], (long long) tensor->ne[2], (long long) tensor->ne[3], size/1048576.0);
+    }
+
     chunk->max_size = MAX(chunk->max_size, addr.offset + size);
 
     return addr;
@@ -681,6 +686,20 @@ static void ggml_gallocr_allocate_node(ggml_gallocr_t galloc, struct ggml_tensor
         struct ggml_dyn_tallocr * alloc = galloc->buf_tallocs[buffer_id];
         ggml_backend_buffer_type_t buft = galloc->bufts[buffer_id];
         size_t size = ggml_backend_buft_get_alloc_size(buft, node);
+        for (int i = 0; getenv("TMP_ALLOC_TRACE") && i < GGML_MAX_SRC && node->src[i]; i++) {
+            const struct ggml_tensor * src = node->src[i]->view_src ? node->src[i]->view_src : node->src[i];
+            if (strcmp(src->name, "ffn_moe_down-17") == 0) {
+                GGML_LOG_INFO("TMP_ALLOC_TRACE reader of ffn_moe_down-17: %s %s (src %d %s)\n", ggml_op_desc(node), node->name, i, node->src[i]->name);
+            }
+        }
+        if (getenv("TMP_ALLOC_TRACE") && strstr(node->name, "-1") && (strstr(node->name, "ffn") || strstr(node->name, "node_"))) {
+            GGML_LOG_INFO("TMP_ALLOC_TRACE new %s %s %.1f MiB:", ggml_op_desc(node), node->name, size/1048576.0);
+            for (int i = 0; i < GGML_MAX_SRC && node->src[i]; i++) {
+                struct hash_node * p_hn = ggml_gallocr_hash_get(galloc, node->src[i]);
+                GGML_LOG_INFO(" [%s children=%d views=%d own=%d]", node->src[i]->name, p_hn->n_children, p_hn->n_views, ggml_gallocr_is_own(galloc, node->src[i]));
+            }
+            GGML_LOG_INFO("\n");
+        }
         hn->buffer_id = buffer_id;
         hn->addr = ggml_dyn_tallocr_alloc(alloc, size, node);
     }
@@ -750,6 +769,10 @@ static void ggml_gallocr_alloc_graph_impl(ggml_gallocr_t galloc, struct ggml_cgr
             }
 
             ggml_gallocr_hash_get(galloc, src)->n_children += 1;
+            if (getenv("TMP_ALLOC_TRACE") && strncmp(src->name, "ffn_moe_down-17", 15) == 0) {
+                GGML_LOG_INFO("TMP_ALLOC_TRACE child of %s: %s %s (src %d) ne [%lld %lld %lld] offs %zu\n", src->name, ggml_op_desc(node), node->name, j,
+                    (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2], node->view_offs);
+            }
 
             // allocate explicit inputs
             if (src->flags & GGML_TENSOR_FLAG_INPUT) {
